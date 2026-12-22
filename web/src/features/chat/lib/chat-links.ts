@@ -84,12 +84,15 @@ export function detectChatLinkType(url: string): ChatLinkType {
   return 'custom-protocol'
 }
 
+const HERMES_IMPORT_TEMPLATE = 'hermes://provider/import?v=1#{hermesConfig}'
+
 export function chatLinkRequiresApiKey(url: string): boolean {
   return (
     url.includes('{key}') ||
     url.includes('{cherryConfig}') ||
     url.includes('{aionuiConfig}') ||
     url.includes('{deepchatConfig}') ||
+    url === HERMES_IMPORT_TEMPLATE ||
     url.includes('{aqbotConfig}')
   )
 }
@@ -159,6 +162,50 @@ export function resolveChatUrl({
   const safeServerAddress = serverAddress || ''
 
   const safeApiKey = normalizeApiKey(apiKey || '')
+
+  if (url.includes('{hermesConfig}')) {
+    // Keep the credential-bearing draft out of web links and arbitrary handlers.
+    if (
+      url !== HERMES_IMPORT_TEMPLATE ||
+      !/^sk-[A-Za-z0-9._~-]{1,512}$/.test(safeApiKey)
+    ) {
+      return ''
+    }
+    let server: URL
+    try {
+      server = new URL(safeServerAddress)
+    } catch {
+      return ''
+    }
+    if (
+      server.protocol !== 'https:' ||
+      server.username ||
+      server.password ||
+      server.href.includes('?') ||
+      server.href.includes('#') ||
+      server.href.length > 1024 ||
+      /%2f|%5c/i.test(server.pathname)
+    ) {
+      return ''
+    }
+
+    const baseUrl = server.href.replace(/\/+$/, '').replace(/\/v1$/, '')
+    const draft = JSON.stringify({
+      baseUrl,
+      apiKey: safeApiKey,
+      protocols: [
+        'openai-chat',
+        'openai-responses',
+        'anthropic-messages',
+        'gemini-generate-content',
+      ],
+    })
+    const data = btoa(String.fromCharCode(...new TextEncoder().encode(draft)))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replace(/=+$/, '')
+    return replaceToken(url, '{hermesConfig}', data)
+  }
 
   if (url.includes('{cherryConfig}')) {
     const payload = {
